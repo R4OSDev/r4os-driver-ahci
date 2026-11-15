@@ -1859,12 +1859,20 @@ fn syncIo(
         return submitted;
     }
 
+    // Permit a short completion burst before falling back to tick waits.
+    // Exhaustion only changes the wait strategy; it does not retire I/O.
+    var fast_poll = r4os.driver_poll_budget.DriverPollBudget.initIterations(16, .no_sleep);
     while (!@atomicLoad(bool, &controller.sync_done, .acquire)) {
         drainControllerCompletions(controller);
         if (recoveryTrigger(controller)) |trigger| {
             if (!recoverPort(&ports[trigger.port_index], trigger.handle, trigger.result, trigger.reason)) break;
         }
         if (!controllerOwnsHandle(controller, handle) and !@atomicLoad(bool, &controller.sync_done, .acquire)) break;
+        if (@atomicLoad(bool, &controller.sync_done, .acquire)) break;
+        if (fast_poll.step(null, false) == .proceed) {
+            asm volatile ("pause" ::: .{ .memory = true });
+            continue;
+        }
         controllerContext(controller).waitTicks(1);
     }
     finishSyncClaim(controller, handle);

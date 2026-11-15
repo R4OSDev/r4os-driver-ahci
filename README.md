@@ -4,7 +4,7 @@
 
 ## Package
 
-- Version: `0.2.2`
+- Version: `0.2.8`
 - Image target: `/R4OS/DRIVERS/AHCI.R4D`
 - Image scope: `slim`
 - Canonical project manifest: `module.R4MF`
@@ -12,7 +12,7 @@
 The manifest is the single source of truth for the artifact, imports, image
 target, and package metadata.
 
-Version 0.2.2 is the canonical AHCI storage owner. It identifies every
+AHCI.R4D is the canonical AHCI storage owner. It identifies every
 supported SATA disk, derives capacity, logical sector size, transfer limits,
 NCQ support and queue depth from the HBA/drive intersection, and registers a
 version-2 asynchronous block backend. Up to 16 generation-owned command tags
@@ -29,13 +29,20 @@ finite request timeout and task-context cancellation/recovery path.
 PxCI and PxSACT are authoritative; a non-zero PRDBC must match the complete
 transfer, while zero is accepted as unreported for compatible NCQ HBAs.
 
+Synchronous callbacks check completion again before sleeping and allow at
+most 16 additional polling passes with `pause`. This per-request budget is
+never replenished; exhaustion falls back to the original one-tick waits.
+It changes neither the I/O deadline nor completion/DMA ownership and leaves
+the asynchronous path unchanged.
+
 Timeout, cancellation, Error-FIS and link failures close admission before a
 port reset. A successful reset re-identifies the same disk before reopening;
-otherwise controller recovery is entered. The current HBA-reset attempt is
-conditional on every port stopping successfully, so a stuck command engine
-prevents that escalation. The backend remains closed on identity or quiescence
-uncertainty. Failed recovery retains unsafe DMA mappings, but synchronous boot
-callbacks currently return an error before that ownership necessarily ends.
+otherwise controller recovery is entered. Once software preparation has ended,
+a stuck port engine can still escalate to HBA reset. Every port must confirm
+quiescence after a successful reset before old mappings are released. The
+backend remains closed on identity or quiescence uncertainty. Synchronous
+callbacks use a shared private transfer buffer: returning after failed recovery
+releases the caller reference while unconfirmed DMA retains its device reference.
 
 Initial discovery follows the hardware ordering required after an HBA reset:
 each implemented port is stopped and receives valid command-list/FIS bases,
